@@ -1,0 +1,295 @@
+--[[
+    BRENO HUB — Blox Fruits
+    ESP + Aimbot | Delta Executor Mobile
+]]
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+task.wait(0.3)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local LP = Players.LocalPlayer
+if not LP then return warn("[Breno Hub] Sem LocalPlayer") end
+
+local function getGuiParent()
+    if type(gethui) == "function" then
+        local ok, h = pcall(gethui)
+        if ok and h then return h end
+    end
+    local ok, cg = pcall(function() return game:GetService("CoreGui") end)
+    if ok and cg then return cg end
+    return LP:WaitForChild("PlayerGui", 10) or LP.PlayerGui
+end
+
+local parent = getGuiParent()
+for _, c in ipairs(parent:GetChildren()) do
+    if c.Name == "BrenoHub" then c:Destroy() end
+end
+
+local Config = {
+    ESP = true, ESP_Box = true, ESP_Tracer = true, ESP_Color = Color3.fromRGB(0, 200, 255),
+    Aimbot = true, Aim_Part = "Head", Aim_FOV = 120, Aim_Smooth = 0.22,
+    Aim_Prediction = 0.12, Aim_TeamCheck = true, Aim_FriendCheck = true, Aim_WallCheck = false
+}
+
+if type(getgenv) == "function" and type(getgenv().BrenoHubConfig) == "table" then
+    for k, v in pairs(getgenv().BrenoHubConfig) do
+        if Config[k] ~= nil then Config[k] = v end
+    end
+end
+
+local function saveCfg()
+    if type(getgenv) == "function" then getgenv().BrenoHubConfig = Config end
+end
+
+local ESP = {}
+local aiming = false
+
+local function alive(plr)
+    local c = plr and plr.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    return h and h.Health > 0
+end
+
+local function aimPart(plr)
+    local c = plr and plr.Character
+    if not c then return nil end
+    return c:FindFirstChild(Config.Aim_Part) or c:FindFirstChild("Head") or c:FindFirstChild("HumanoidRootPart")
+end
+
+local function validTarget(plr)
+    if plr == LP or not alive(plr) then return false end
+    if Config.Aim_TeamCheck and LP.Team and plr.Team and LP.Team == plr.Team then return false end
+    if Config.Aim_FriendCheck then
+        local ok, fr = pcall(function() return LP:IsFriendsWith(plr.UserId) end)
+        if ok and fr then return false end
+    end
+    return true
+end
+
+local function los(part)
+    if not Config.Aim_WallCheck then return true end
+    local cam = Workspace.CurrentCamera
+    if not cam then return true end
+    local p = RaycastParams.new()
+    p.FilterType = Enum.RaycastFilterType.Exclude
+    p.FilterDescendantsInstances = {LP.Character}
+    local hit = Workspace:Raycast(cam.CFrame.Position, part.Position - cam.CFrame.Position, p)
+    return hit == nil or hit.Instance:IsDescendantOf(part.Parent)
+end
+
+local function addESP(plr)
+    if plr == LP or ESP[plr] then return end
+    local e = {}
+    local function setup(char)
+        if not char then return end
+        local hl = Instance.new("Highlight")
+        hl.FillColor = Config.ESP_Color
+        hl.OutlineColor = Config.ESP_Color
+        hl.FillTransparency = 0.5
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Parent = char
+        e.HL = hl
+
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if root then
+            local box = Instance.new("SelectionBox")
+            box.Adornee = root
+            box.Color3 = Config.ESP_Color
+            box.LineThickness = 0.06
+            box.Transparency = 0.3
+            box.Parent = char
+            e.Box = box
+        end
+    end
+    if plr.Character then setup(plr.Character) end
+    e.Conn = plr.CharacterAdded:Connect(function(c) task.wait(0.3); setup(c) end)
+    ESP[plr] = e
+end
+
+for _, p in ipairs(Players:GetPlayers()) do addESP(p) end
+Players.PlayerAdded:Connect(addESP)
+Players.PlayerRemoving:Connect(function(p)
+    local e = ESP[p]
+    if e then
+        if e.Conn then pcall(function() e.Conn:Disconnect() end) end
+        if e.HL then pcall(function() e.HL:Destroy() end) end
+        if e.Box then pcall(function() e.Box:Destroy() end) end
+        ESP[p] = nil
+    end
+end)
+
+local function closest()
+    local cam = Workspace.CurrentCamera
+    if not cam then return nil end
+    local center = cam.ViewportSize / 2
+    local best, bd = nil, Config.Aim_FOV
+    for _, p in ipairs(Players:GetPlayers()) do
+        if validTarget(p) then
+            local part = aimPart(p)
+            if part and los(part) then
+                local sp, on = cam:WorldToViewportPoint(part.Position)
+                if on then
+                    local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                    if d < bd then bd = d; best = p end
+                end
+            end
+        end
+    end
+    return best
+end
+
+UserInputService.InputBegan:Connect(function(inp, gp)
+    if gp then return end
+    if inp.UserInputType == Enum.UserInputType.Touch then
+        local cam = Workspace.CurrentCamera
+        if cam and inp.Position.X > cam.ViewportSize.X * 0.5 then aiming = true end
+    elseif inp.UserInputType == Enum.UserInputType.MouseButton2 then
+        aiming = true
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton2 then
+        aiming = false
+    end
+end)
+
+RunService.RenderStepped:Connect(function(dt)
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+
+    for p, e in pairs(ESP) do
+        local on = Config.ESP and alive(p)
+        if e.HL then e.HL.Enabled = on end
+        if e.Box then e.Box.Visible = on and Config.ESP_Box end
+    end
+
+    if Config.Aimbot and aiming then
+        local t = closest()
+        if t then
+            local part = aimPart(t)
+            if part then
+                local root = t.Character and t.Character:FindFirstChild("HumanoidRootPart")
+                local pos = part.Position + (root and root.AssemblyLinearVelocity * Config.Aim_Prediction or Vector3.zero)
+                local cf = cam.CFrame
+                local want = CFrame.new(cf.Position, pos)
+                local a = 1 - (1 - Config.Aim_Smooth) ^ (dt * 60)
+                cam.CFrame = cf:Lerp(want, a)
+            end
+        end
+    end
+end)
+
+local sg = Instance.new("ScreenGui")
+sg.Name = "BrenoHub"
+sg.ResetOnSpawn = false
+sg.IgnoreGuiInset = true
+sg.Parent = parent
+if type(protectgui) == "function" then pcall(function() protectgui(sg) end) end
+
+local btn = Instance.new("TextButton")
+btn.Size = UDim2.new(0, 56, 0, 56)
+btn.Position = UDim2.new(1, -80, 0, 80)
+btn.BackgroundColor3 = Color3.fromRGB(0, 160, 255)
+btn.TextColor3 = Color3.new(1, 1, 1)
+btn.Text = "BH"
+btn.TextSize = 18
+btn.Font = Enum.Font.GothamBold
+btn.Parent = sg
+Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 14)
+
+local panel = Instance.new("Frame")
+panel.Size = UDim2.new(0, 260, 0, 320)
+panel.Position = UDim2.new(0.5, -130, 0.5, -160)
+panel.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+panel.Visible = false
+panel.Parent = sg
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 38)
+title.BackgroundColor3 = Color3.fromRGB(0, 160, 255)
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Text = "BRENO HUB — Blox Fruits"
+title.Font = Enum.Font.GothamBold
+title.TextSize = 15
+title.Parent = panel
+Instance.new("UICorner", title).CornerRadius = UDim.new(0, 12)
+
+local function toggle(y, txt, init, cb)
+    local r = Instance.new("Frame")
+    r.Size = UDim2.new(1, -20, 0, 34)
+    r.Position = UDim2.new(0, 10, 0, y)
+    r.BackgroundTransparency = 1
+    r.Parent = panel
+
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -64, 1, 0)
+    l.BackgroundTransparency = 1
+    l.TextColor3 = Color3.fromRGB(220, 220, 230)
+    l.Text = txt
+    l.TextSize = 14
+    l.Font = Enum.Font.Gotham
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = r
+
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 54, 0, 24)
+    b.Position = UDim2.new(1, -54, 0, 5)
+    b.BackgroundColor3 = init and Color3.fromRGB(0, 160, 255) or Color3.fromRGB(60, 60, 70)
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Text = init and "ON" or "OFF"
+    b.TextSize = 12
+    b.Font = Enum.Font.GothamBold
+    b.Parent = r
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+
+    local st = init
+    b.MouseButton1Click:Connect(function()
+        st = not st
+        b.BackgroundColor3 = st and Color3.fromRGB(0, 160, 255) or Color3.fromRGB(60, 60, 70)
+        b.Text = st and "ON" or "OFF"
+        cb(st); saveCfg()
+    end)
+end
+
+toggle(46, "ESP Highlight", Config.ESP, function(v) Config.ESP = v end)
+toggle(84, "ESP Box", Config.ESP_Box, function(v) Config.ESP_Box = v end)
+toggle(122, "Aimbot", Config.Aimbot, function(v) Config.Aimbot = v end)
+toggle(160, "Team Check", Config.Aim_TeamCheck, function(v) Config.Aim_TeamCheck = v end)
+toggle(198, "Friend Check", Config.Aim_FriendCheck, function(v) Config.Aim_FriendCheck = v end)
+toggle(236, "Wall Check", Config.Aim_WallCheck, function(v) Config.Aim_WallCheck = v end)
+
+btn.MouseButton1Click:Connect(function()
+    panel.Visible = not panel.Visible
+end)
+
+-- Botão segurar para mirar (mobile)
+local aimBtn = Instance.new("TextButton")
+aimBtn.Size = UDim2.new(0, 72, 0, 72)
+aimBtn.Position = UDim2.new(1, -96, 1, -150)
+aimBtn.BackgroundColor3 = Color3.fromRGB(220, 60, 60)
+aimBtn.BackgroundTransparency = 0.25
+aimBtn.TextColor3 = Color3.new(1, 1, 1)
+aimBtn.Text = "AIM"
+aimBtn.TextSize = 15
+aimBtn.Font = Enum.Font.GothamBold
+aimBtn.Parent = sg
+Instance.new("UICorner", aimBtn).CornerRadius = UDim.new(0, 36)
+
+aimBtn.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+        aiming = true
+    end
+end)
+aimBtn.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+        aiming = false
+    end
+end)
+
+print("[Breno Hub] Carregado com sucesso.")
